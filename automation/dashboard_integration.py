@@ -102,6 +102,9 @@ def read_name_map(dashboard_dir):
     return names
 
 
+EMPTY_REPORT_MAKER = "TOYOTA KIRLOSKAR MOTOR PVT LTD"
+
+
 def read_report_frames(file_path):
     import pandas as pd
 
@@ -197,9 +200,23 @@ def extract_portal_layout_rows(frame, rto_code, rto_name):
     return []
 
 
+def has_portal_month_header(frame):
+    """True when the frame carries the portal's month header row (JAN, FEB, ...).
+
+    A genuine report with no registrations still renders that header, whereas
+    a failed or truncated download does not.
+    """
+    for row in frame.fillna("").values.tolist()[:10]:
+        months_seen = {clean_header(value) for value in row} & set(MONTHS)
+        if len(months_seen) >= 2:
+            return True
+    return False
+
+
 def extract_report_rows(file_path, rto_code, rto_name):
     rows = []
-    for frame in read_report_frames(file_path):
+    frames = read_report_frames(file_path)
+    for frame in frames:
         portal_rows = extract_portal_layout_rows(frame, rto_code, rto_name)
         if portal_rows:
             return portal_rows
@@ -230,6 +247,11 @@ def extract_report_rows(file_path, rto_code, rto_name):
             if rows:
                 return rows
 
+    if any(has_portal_month_header(frame) for frame in frames):
+        # Valid report, no registrations for any maker (e.g. KL15 Nationalised
+        # Sector). The caller records it as an explicit zero row.
+        return []
+
     raise ValueError(f"No maker/month table found in {file_path.name}")
 
 
@@ -251,6 +273,16 @@ def load_reports(reports_dir, name_map):
         rto_name = name_map.get(rto_code, f"{rto_code} RTO")
         try:
             extracted_rows = extract_report_rows(file_path, rto_code, rto_name)
+            if not extracted_rows:
+                # Keep the RTO in coverage with explicit zeros so the 86-RTO
+                # checks still hold and the dashboard shows 0, not a gap.
+                print(f"NOTE: {file_path.name} has no registrations for any maker; recording zeros.")
+                extracted_rows = [{
+                    "RTO": rto_code,
+                    "NAME": rto_name,
+                    "MAKER": EMPTY_REPORT_MAKER,
+                    **{month: 0 for month in MONTHS},
+                }]
             all_rows.extend(row for row in extracted_rows if row["MAKER"] in APPROVED_MAKERS)
             used_report_files.append(file_path)
         except Exception as exc:

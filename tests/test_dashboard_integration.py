@@ -92,6 +92,53 @@ def test_extract_report_rows_reads_actual_vahan_multirow_header_layout(tmp_path)
     assert rows[1]["MAKER"] == "ZERO MAKER LTD"
 
 
+def write_vahan_report(path, maker_rows):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "reportTable"
+    ws.append(["Maker Month Wise Data  of Kerala (2026)"])
+    ws.append(["S No", " Maker ", "Month Wise ", None, None, None])
+    ws.append([None, None, None, None, None, None])
+    ws.append(["", "", "JAN", "FEB", "MAR", "APR"])
+    for row in maker_rows:
+        ws.append(row)
+    wb.save(path)
+
+
+def test_extract_report_rows_returns_empty_for_valid_report_with_no_makers(tmp_path):
+    report_path = tmp_path / "KL15.xlsx"
+    write_vahan_report(report_path, [])
+
+    assert integration.extract_report_rows(report_path, "KL15", "NATIONALISED SECTOR(TVPM) RTO") == []
+
+
+def test_extract_report_rows_still_fails_when_month_header_is_missing(tmp_path):
+    report_path = tmp_path / "KL15.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.append(["Maker Month Wise Data  of Kerala (2026)"])
+    wb.save(report_path)
+
+    try:
+        integration.extract_report_rows(report_path, "KL15", "X")
+    except ValueError as exc:
+        assert "No maker/month table found" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for a report without the month header")
+
+
+def test_load_reports_records_zero_row_for_empty_report(tmp_path):
+    write_vahan_report(tmp_path / "KL15.xlsx", [])
+    write_vahan_report(tmp_path / "KL1.xlsx", [["1", "TOYOTA KIRLOSKAR MOTOR PVT LTD", "5", "6", "7", "8"]])
+
+    rows, files = integration.load_reports(tmp_path, {})
+
+    kl15 = [row for row in rows if row["RTO"] == "KL15"]
+    assert [file.name for file in files] == ["KL1.xlsx", "KL15.xlsx"]
+    assert len(kl15) == 1
+    assert kl15[0]["MAKER"] == "TOYOTA KIRLOSKAR MOTOR PVT LTD"
+    assert all(kl15[0][month] == 0 for month in integration.MONTHS)
+
+
 def test_load_reports_fails_when_folder_has_no_reports(tmp_path):
     try:
         integration.load_reports(tmp_path, {})

@@ -255,6 +255,15 @@ async def main():
                 )
                 sys.exit(1)
 
+            # Optional retry mode: VAHAN_ONLY_RTOS="KL15,KL7" re-downloads just
+            # those RTOs into today's reports folder. The full-list validation
+            # above has already passed, so this cannot hide a scope problem.
+            only_rtos = os.environ.get("VAHAN_ONLY_RTOS", "").strip()
+            if only_rtos:
+                wanted = {extract_rto_code(code) for code in only_rtos.split(",") if code.strip()}
+                rtos = [rto for rto in rtos if extract_rto_code(rto) in wanted]
+                logger.info(f"VAHAN_ONLY_RTOS set: re-downloading only {sorted(wanted)} ({len(rtos)} matched).")
+
             failed_rtos = []
 
             # Process each RTO
